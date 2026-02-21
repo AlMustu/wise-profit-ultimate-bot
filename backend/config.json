@@ -1,0 +1,117 @@
+{
+    "strategy": {
+        "styles": {
+            "SMC": true,
+            "HARMONICS": true,
+            "ASTRO": true,
+            "SENTIMENT": true,
+            "VOL_PROFILE": true,
+            "LINREG": true,
+            "MTF_FILTER": true,
+            "KILL_ZONES": true,
+            "PATTERNS": true,
+            "SNR": true,
+            "DIVERGENCE": true
+        },
+        "weights": {},
+        "confluence_threshold": 75,
+        "timeframe": "1m",
+        "assets": [],
+        "min_price": 0,
+        "max_price": 100000
+    },
+    "risk": {
+        "initial_capital": 10000,
+        "sizing_method": "fixed_dollar",
+        "restricted_assets": [],
+        "risk_per_trade": 1,
+        "max_daily_loss": 100,
+        "stop_loss_pct": 0.01,
+        "take_profit_pct": 0.02,
+        "trailing_stop": false,
+        "max_drawdown": 10,
+        "max_open_positions": 5,
+        "max_consecutive_losses": 3,
+        "cooldown_minutes": 30
+    },
+    "exchanges": {
+        "binance": {
+            "enabled": false,
+            "api_key": "",
+            "secret": ""
+        },
+        "mt5": {
+            "enabled": false
+        },
+        "kucoin": {},
+        "alpaca": {},
+        "finnhub": {},
+        "twelve_data": {
+            "api_key": ""
+        },
+        "alpha_vantage": {
+            "api_key": ""
+        }
+    },
+    "scanner": {
+        "enabled": true,
+        "top_coins_limit": 100,
+        "min_market_cap": 10000000,
+        "min_volume_24h": 1000000,
+        "scan_interval_minutes": 5,
+        "use_multi_source": true,
+        "fallback_on_error": true,
+        "include_crypto": true,
+        "include_forex": true,
+        "include_stocks": true
+    },
+    "data_sources": {
+        "market_data_apis": [
+            "coingecko",
+            "coincap",
+            "coinpaprika"
+        ],
+        "exchange_priority": [
+            "binance",
+            "kucoin",
+            "bybit",
+            "okx",
+            "gate",
+            "mexc",
+            "kraken",
+            "bitget",
+            "huobi",
+            "coinbase"
+        ],
+        "news_apis": [
+            "cryptopanic",
+            "newsapi",
+            "finnhub"
+        ],
+        "cache_ttl_minutes": 15,
+        "retry_attempts": 3,
+        "retry_delay_seconds": 5
+    },
+    "stealth": {
+        "enabled": true,
+        "max_delay_ms": 2500,
+        "fracture_orders": true,
+        "min_fracture_size": 1000,
+        "use_fake_comments": false
+    },
+    "confluence": {
+        "min_confidence_to_trade": 0.65,
+        "technical_weight": 0.5,
+        "sentiment_weight": 0.3,
+        "fundamental_weight": 0.2
+    },
+    "notifications": {
+        "telegram_enabled": false,
+        "telegram_token": "",
+        "telegram_chat_id": ""
+    },
+    "system": {
+        "trading_mode": "demo",
+        "kill_switch_active": false
+    }
+}

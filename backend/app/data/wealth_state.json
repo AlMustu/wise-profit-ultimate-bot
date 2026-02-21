@@ -1,0 +1,44 @@
+{
+  "daily": {
+    "target": 400.0,
+    "current": 0.0,
+    "start_date": "2026-02-20T19:08:15.611075",
+    "end_date": "2026-02-21T19:08:15.611075",
+    "status": "ACTIVE"
+  },
+  "weekly": {
+    "target": 1923.08,
+    "current": 0.0,
+    "start_date": "2026-02-20T19:08:15.611075",
+    "end_date": "2026-02-27T19:08:15.611075",
+    "status": "ACTIVE"
+  },
+  "monthly": {
+    "target": 8333.33,
+    "current": 0.0,
+    "start_date": "2026-02-13T07:43:55.143505",
+    "end_date": "2026-03-15T07:43:55.143505",
+    "status": "ACTIVE"
+  },
+  "quarterly": {
+    "target": 25000.0,
+    "current": 0.0,
+    "start_date": "2026-02-13T07:43:55.143505",
+    "end_date": "2026-05-14T07:43:55.143505",
+    "status": "ACTIVE"
+  },
+  "annual": {
+    "target": 100000.0,
+    "current": 0.0,
+    "start_date": "2026-02-13T07:43:55.143505",
+    "end_date": "2027-02-13T07:43:55.143505",
+    "status": "ACTIVE"
+  },
+  "biannual": {
+    "target": 50000.0,
+    "current": 0.0,
+    "start_date": "2026-02-13T07:43:55.143505",
+    "end_date": "2026-08-14T07:43:55.143505",
+    "status": "ACTIVE"
+  }
+}

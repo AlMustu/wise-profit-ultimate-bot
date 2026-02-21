@@ -1,0 +1,57 @@
+{
+  "daily_pnl": 0.0,
+  "daily_start_equity": 0.0,
+  "consecutive_losses": 0,
+  "peak_equity": 0.0,
+  "trading_allowed": false,
+  "risk_multiplier": 1.0,
+  "current_drawdown_pct": 0.0,
+  "last_update_date": "2026-02-11",
+  "breakers": {
+    "daily_loss": {
+      "name": "Daily Loss Limit",
+      "status": "HALTED",
+      "current_value": 0.0,
+      "threshold": 500.0,
+      "triggered_at": "2026-02-11T12:15:01.517077",
+      "cooldown_until": null,
+      "message": "Manual halt from Compliance Desk"
+    },
+    "consecutive_losses": {
+      "name": "Consecutive Losses",
+      "status": "HALTED",
+      "current_value": 0,
+      "threshold": 5,
+      "triggered_at": "2026-02-11T12:15:01.517077",
+      "cooldown_until": null,
+      "message": "Manual halt from Compliance Desk"
+    },
+    "drawdown": {
+      "name": "Max Drawdown",
+      "status": "HALTED",
+      "current_value": 0.0,
+      "threshold": 15.0,
+      "triggered_at": "2026-02-11T12:15:01.517077",
+      "cooldown_until": null,
+      "message": "Manual halt from Compliance Desk"
+    },
+    "position_limit": {
+      "name": "Position Limit",
+      "status": "HALTED",
+      "current_value": 0,
+      "threshold": 10,
+      "triggered_at": "2026-02-11T12:15:01.517077",
+      "cooldown_until": null,
+      "message": "Manual halt from Compliance Desk"
+    },
+    "volatility": {
+      "name": "Volatility",
+      "status": "HALTED",
+      "current_value": 1.0,
+      "threshold": 3.0,
+      "triggered_at": "2026-02-11T12:15:01.517077",
+      "cooldown_until": null,
+      "message": "Manual halt from Compliance Desk"
+    }
+  }
+}

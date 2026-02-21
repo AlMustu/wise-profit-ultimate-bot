@@ -1,0 +1,87 @@
+{
+    "strategy": {
+        "styles": {
+            "SMC": true,
+            "HARMONICS": true,
+            "ASTRO": false,
+            "SENTIMENT": true,
+            "VOL_PROFILE": true,
+            "LINREG": false,
+            "MTF_FILTER": true,
+            "KILL_ZONES": true,
+            "PATTERNS": true,
+            "SNR": true,
+            "DIVERGENCE": true
+        },
+        "weights": {
+            "WEIGHT_EMA": 3.0,
+            "WEIGHT_RSI_LEVEL": 1.0,
+            "WEIGHT_SMC_OB": 2.0,
+            "WEIGHT_SMC_FVG": 2.0,
+            "WEIGHT_SMC_BOS": 1.5,
+            "WEIGHT_VOL_POC": 1.5,
+            "WEIGHT_LINREG": 1.0,
+            "WEIGHT_ASTRO": 0.3,
+            "WEIGHT_HARMONIC": 1.0,
+            "WEIGHT_HIDDEN_DIV": 2.5,
+            "WEIGHT_PATTERN_CDL": 1.0,
+            "WEIGHT_PATTERN_CHART": 2.0,
+            "WEIGHT_SNR": 2.0,
+            "WEIGHT_LIQUIDITY_SWEEP": 3.0,
+            "WEIGHT_SENTIMENT": 2.5
+        },
+        "timeframe": "5m",
+        "confluence_threshold": 75,
+        "assets": [
+            "BTC/USDT",
+            "ETH/USDT",
+            "SOL/USDT",
+            "DOGE/USDT",
+            "PEPE/USDT",
+            "ADA/USDT",
+            "1INCH/USDT",
+            "AAVE/USDT",
+            "ALGO/USDT",
+            "ATOM/USDT",
+            "AVAX/USDT",
+            "BNB/USDT",
+            "LINK/USDT",
+            "XRP/USDT",
+            "LUNC/USDT",
+            "GMT/USDT",
+            "EURUSD",
+            "GBPUSD",
+            "USDJPY",
+            "XAUUSD",
+            "AAPL",
+            "TSLA",
+            "NVDA",
+            "SPY"
+        ]
+    },
+    "risk": {
+        "risk_per_trade": 10.0,
+        "max_daily_loss": 200.0,
+        "take_profit_pct": 0.03,
+        "stop_loss_pct": 0.015,
+        "trailing_stop": true
+    },
+    "exchanges": {
+        "binance": {
+            "api_key": "",
+            "secret": "",
+            "enabled": false
+        },
+        "mt5": {
+            "login": "",
+            "server": "",
+            "password": "",
+            "enabled": false
+        }
+    },
+    "system": {
+        "telegram_notifications": true,
+        "dark_mode": true,
+        "trading_mode": "demo"
+    }
+}

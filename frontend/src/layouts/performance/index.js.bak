@@ -1,0 +1,183 @@
+import React, { useState, useEffect } from 'react';
+import { Card, Grid } from '@mui/material';
+import VuiBox from 'components/VuiBox';
+import VuiTypography from 'components/VuiTypography';
+import DashboardLayout from 'examples/LayoutContainers/DashboardLayout';
+import DashboardNavbar from 'examples/Navbars/DashboardNavbar';
+import Footer from 'examples/Footer';
+import MiniStatisticsCard from 'examples/Cards/StatisticsCards/MiniStatisticsCard';
+import { IoStatsChart, IoWallet, IoDocumentText, IoTrophy } from "react-icons/io5";
+
+// Real Charts
+import LineChart from "examples/Charts/LineCharts/LineChart";
+import { lineChartOptionsDashboard } from "layouts/dashboard/data/lineChartOptions";
+
+const API_BASE = process.env.REACT_APP_API_URL || "http://localhost:8000";
+
+function Performance() {
+    const [stats, setStats] = useState({
+        netProfit: "$0",
+        netProfitPct: "0%",
+        winRate: "0%",
+        sharpeRatio: "0",
+        maxDrawdown: "0%"
+    });
+    const [equityData, setEquityData] = useState({ labels: [], datasets: [] });
+    const [trades, setTrades] = useState([]);
+    const [loading, setLoading] = useState(true);
+
+    useEffect(() => {
+        fetchPerformanceData();
+    }, []);
+
+    const fetchPerformanceData = async () => {
+        try {
+            // Fetch equity curve data
+            const equityRes = await fetch(`${API_BASE}/api/equity/curve`);
+            const equityJson = await equityRes.json();
+            
+            if (equityJson && equityJson.dates) {
+                setEquityData({
+                    labels: equityJson.dates,
+                    datasets: [{
+                        label: "Portfolio Value",
+                        data: equityJson.equity,
+                        borderColor: "#4ECDC4",
+                        backgroundColor: "rgba(78, 205, 196, 0.1)",
+                        fill: true
+                    }]
+                });
+                
+                setStats({
+                    netProfit: `${equityJson.stats.total_pnl >= 0 ? '+' : ''}$${equityJson.stats.total_pnl.toLocaleString()}`,
+                    netProfitPct: `${equityJson.stats.pnl_percent >= 0 ? '+' : ''}${equityJson.stats.pnl_percent}%`,
+                    winRate: `${equityJson.stats.win_rate}%`,
+                    sharpeRatio: equityJson.stats.profit_factor?.toFixed(2) || "0",
+                    maxDrawdown: "-" // Will be fetched separately
+                });
+            }
+
+            // Fetch drawdown data
+            const ddRes = await fetch(`${API_BASE}/api/portfolio/drawdown`);
+            const ddJson = await ddRes.json();
+            if (ddJson && ddJson.max_drawdown !== undefined) {
+                setStats(prev => ({ ...prev, maxDrawdown: `${ddJson.max_drawdown}%` }));
+            }
+
+            // Fetch recent trades
+            const tradesRes = await fetch(`${API_BASE}/api/crypto/trades`);
+            const tradesJson = await tradesRes.json();
+            if (tradesJson && tradesJson.trades) {
+                setTrades(tradesJson.trades.slice(0, 10));
+            }
+        } catch (error) {
+            console.error("Error fetching performance data:", error);
+        } finally {
+            setLoading(false);
+        }
+    };
+
+    return (
+        <DashboardLayout>
+            <DashboardNavbar />
+            <VuiBox py={3}>
+
+                {/* KPIs */}
+                <VuiBox mb={3}>
+                    <Grid container spacing={3}>
+                        <Grid item xs={12} md={6} xl={3}>
+                            <MiniStatisticsCard
+                                title={{ text: "Net Profit", fontWeight: "regular" }}
+                                count={stats.netProfit}
+                                percentage={{ color: stats.netProfit.includes('+') ? "success" : "error", text: stats.netProfitPct }}
+                                icon={{ color: "info", component: <IoWallet size="22px" color="white" /> }}
+                            />
+                        </Grid>
+                        <Grid item xs={12} md={6} xl={3}>
+                            <MiniStatisticsCard
+                                title={{ text: "Win Rate", fontWeight: "regular" }}
+                                count={stats.winRate}
+                                percentage={{ color: parseFloat(stats.winRate) > 50 ? "success" : "warning", text: parseFloat(stats.winRate) > 60 ? "High" : "Normal" }}
+                                icon={{ color: "info", component: <IoTrophy size="22px" color="white" /> }}
+                            />
+                        </Grid>
+                        <Grid item xs={12} md={6} xl={3}>
+                            <MiniStatisticsCard
+                                title={{ text: "Profit Factor", fontWeight: "regular" }}
+                                count={stats.sharpeRatio}
+                                percentage={{ color: parseFloat(stats.sharpeRatio) > 1.5 ? "success" : "warning", text: parseFloat(stats.sharpeRatio) > 2 ? "Good" : "Average" }}
+                                icon={{ color: "info", component: <IoStatsChart size="22px" color="white" /> }}
+                            />
+                        </Grid>
+                        <Grid item xs={12} md={6} xl={3}>
+                            <MiniStatisticsCard
+                                title={{ text: "Max Drawdown", fontWeight: "regular" }}
+                                count={stats.maxDrawdown}
+                                percentage={{ color: parseFloat(stats.maxDrawdown) > -10 ? "success" : "error", text: parseFloat(stats.maxDrawdown) > -5 ? "Low" : "Monitor" }}
+                                icon={{ color: "info", component: <IoDocumentText size="22px" color="white" /> }}
+                            />
+                        </Grid>
+                    </Grid>
+                </VuiBox>
+
+                {/* Charts */}
+                <Grid container spacing={3} mb={3}>
+                    <Grid item xs={12} lg={12}>
+                        <Card>
+                            <VuiBox mb="20px">
+                                <VuiTypography variant="lg" color="white" fontWeight="bold">
+                                    Equity Growth Curve
+                                </VuiTypography>
+                            </VuiBox>
+                            <VuiBox height="400px">
+                                {equityData.labels.length > 0 ? (
+                                    <LineChart
+                                        lineChartData={equityData}
+                                        lineChartOptions={lineChartOptionsDashboard}
+                                    />
+                                ) : (
+                                    <VuiTypography variant="button" color="text">
+                                        {loading ? "Loading..." : "No equity data available yet."}
+                                    </VuiTypography>
+                                )}
+                            </VuiBox>
+                        </Card>
+                    </Grid>
+                </Grid>
+
+                {/* Trade Ledger / Log */}
+                <Grid container spacing={3}>
+                    <Grid item xs={12}>
+                        <Card>
+                            <VuiBox mb="20px">
+                                <VuiTypography variant="lg" color="white" fontWeight="bold">
+                                    Trade History Log
+                                </VuiTypography>
+                            </VuiBox>
+                            <VuiBox>
+                                {trades.length > 0 ? (
+                                    trades.map((trade, idx) => (
+                                        <VuiBox key={idx} display="flex" justifyContent="space-between" mb={1} p={1} sx={{ borderBottom: "1px solid rgba(255,255,255,0.1)" }}>
+                                            <VuiTypography variant="button" color="white">{trade.symbol}</VuiTypography>
+                                            <VuiTypography variant="button" color={trade.side === "BUY" ? "success" : "error"}>{trade.side}</VuiTypography>
+                                            <VuiTypography variant="button" color={trade.pnl >= 0 ? "success" : "error"}>${trade.pnl?.toFixed(2) || "0"}</VuiTypography>
+                                            <VuiTypography variant="caption" color="text">{trade.status}</VuiTypography>
+                                        </VuiBox>
+                                    ))
+                                ) : (
+                                    <VuiTypography variant="button" color="text">
+                                        {loading ? "Loading trades..." : "No closed trades found in this session."}
+                                    </VuiTypography>
+                                )}
+                            </VuiBox>
+                        </Card>
+                    </Grid>
+                </Grid>
+
+            </VuiBox>
+            <Footer />
+        </DashboardLayout>
+    );
+}
+
+export default Performance;

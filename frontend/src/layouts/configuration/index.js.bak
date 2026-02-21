@@ -1,0 +1,1402 @@
+import React, { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Grid, Switch, Divider, CircularProgress, Alert, Snackbar,
+  Chip, Slider, Tabs, Tab, Dialog, DialogTitle, DialogContent, DialogActions,
+  LinearProgress, Tooltip, Badge,
+} from "@mui/material";
+import VuiBox from "components/VuiBox";
+import VuiTypography from "components/VuiTypography";
+import VuiButton from "components/VuiButton";
+import VuiInput from "components/VuiInput";
+import DashboardLayout from "examples/LayoutContainers/DashboardLayout";
+import DashboardNavbar from "examples/Navbars/DashboardNavbar";
+import {
+  IoSettingsSharp, IoShieldCheckmark, IoSearch, IoKeySharp, IoFlash,
+  IoRefresh, IoCheckmarkCircle, IoCloseCircle, IoTrash, IoAdd,
+  IoWarning, IoPlayCircle, IoStopCircle, IoSwapHorizontal,
+  IoRocket, IoAlert, IoHelpCircle, IoDownload, IoCloudUpload,
+  IoReload, IoTime, IoSpeedometer, IoArrowUp, IoArrowDown,
+  IoSave, IoShield, IoEye, IoNotifications, IoCog,
+} from "react-icons/io5";
+import { ENDPOINTS, apiGet, apiPost, apiDelete } from "config/api";
+
+/* ───── colour constants ───── */
+const CYAN   = "#0075FF";
+const GREEN  = "#01B574";
+const RED    = "#FF6B6B";
+const GOLD   = "#FFD700";
+const PURPLE = "#A855F7";
+const TEAL   = "#4ECDC4";
+const ORANGE = "#FF9800";
+const PINK   = "#EC4899";
+const LIME   = "#84CC16";
+
+/* ───── glassmorphism helpers ───── */
+const glassCard = {
+  background: "linear-gradient(127.09deg, rgba(6,11,40,0.94) 19.41%, rgba(10,14,35,0.49) 76.65%)",
+  backdropFilter: "blur(120px)",
+  borderRadius: "20px",
+  border: "1px solid rgba(255,255,255,0.08)",
+  p: 3,
+};
+const accentCard = (color) => ({
+  background: `linear-gradient(135deg, ${color}18 0%, ${color}08 100%)`,
+  border: `1px solid ${color}30`,
+  borderRadius: "16px",
+  p: 2.5,
+});
+const iconBox = (color) => ({
+  width: 42, height: 42, borderRadius: "12px",
+  display: "flex", alignItems: "center", justifyContent: "center",
+  background: `linear-gradient(135deg, ${color}30, ${color}10)`,
+  border: `1px solid ${color}40`,
+  color,
+});
+
+/* ───── risk presets ───── */
+const RISK_PRESETS = {
+  Conservative: { risk_per_trade: 0.5, max_daily_loss: 50, stop_loss_pct: 0.005, take_profit_pct: 0.01, trailing_stop: true, max_drawdown: 5, max_open_positions: 2, max_consecutive_losses: 2, cooldown_minutes: 60 },
+  Moderate:     { risk_per_trade: 1.0, max_daily_loss: 150, stop_loss_pct: 0.015, take_profit_pct: 0.03, trailing_stop: true, max_drawdown: 10, max_open_positions: 5, max_consecutive_losses: 3, cooldown_minutes: 30 },
+  Aggressive:   { risk_per_trade: 2.5, max_daily_loss: 500, stop_loss_pct: 0.025, take_profit_pct: 0.05, trailing_stop: false, max_drawdown: 20, max_open_positions: 10, max_consecutive_losses: 5, cooldown_minutes: 10 },
+};
+
+/* ═══════════════════════════════
+   MAIN COMPONENT
+   ═══════════════════════════════ */
+function Configuration() {
+  const [tab, setTab] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [toast, setToast] = useState({ open: false, msg: "", sev: "success" });
+  const notify = (msg, sev = "success") => setToast({ open: true, msg, sev });
+
+  // ── config state ──
+  const [config, setConfig] = useState({
+    strategy: { styles: {}, weights: {}, confluence_threshold: 75, timeframe: "5m" },
+    risk: {},
+    exchanges: { binance: {}, mt5: {} },
+    scanner: {
+      enabled: true, top_coins_limit: 100, min_market_cap: 10_000_000,
+      min_volume_24h: 1_000_000, scan_interval_minutes: 5,
+      use_multi_source: true, fallback_on_error: true,
+      include_crypto: true, include_forex: true, include_stocks: true,
+    },
+    data_sources: {
+      market_data_apis: ["coingecko", "coincap", "coinpaprika"],
+      exchange_priority: ["binance", "kucoin", "bybit", "okx", "gate", "mexc", "kraken", "bitget", "huobi", "coinbase"],
+      cache_ttl_minutes: 15, retry_attempts: 3, retry_delay_seconds: 5,
+    },
+    stealth: { enabled: false, max_delay_ms: 2500, fracture_orders: false, min_fracture_size: 1000, use_fake_comments: false },
+    confluence: { min_confidence_to_trade: 0.65, technical_weight: 0.5, sentiment_weight: 0.3, fundamental_weight: 0.2 },
+    notifications: { telegram_enabled: false, telegram_token: "", telegram_chat_id: "" },
+  });
+
+  // ── saved snapshot for dirty detection ──
+  const [savedConfig, setSavedConfig] = useState(null);
+  const [lastSaved, setLastSaved] = useState(null);
+  const isDirty = savedConfig ? JSON.stringify(config) !== JSON.stringify(savedConfig) : false;
+
+  // ── api-key state ──
+  const [apiKeys, setApiKeys] = useState([]);
+  const [loadingKeys, setLoadingKeys] = useState(false);
+  const [addKeyOpen, setAddKeyOpen] = useState(false);
+  const [newKey, setNewKey] = useState({ exchange: "binance", exchange_name: "Binance", api_key: "", api_secret: "", passphrase: "", label: "" });
+  const [testingKey, setTestingKey] = useState(null);
+  const [testingAll, setTestingAll] = useState(false);
+
+  // ── trading-mode state ──
+  const [tradingMode, setTradingMode] = useState("demo");
+  const [modeLoading, setModeLoading] = useState(false);
+
+  // ── kill-switch state ──
+  const [systemStatus, setSystemStatus] = useState("ACTIVE");
+  const [killLoading, setKillLoading] = useState(false);
+
+  // ── data-source health ──
+  const [dsHealth, setDsHealth] = useState({});
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  // ── confirmation dialog ──
+  const [confirmDialog, setConfirmDialog] = useState({ open: false, title: "", body: "", color: RED, onConfirm: null });
+
+  // ── predator target (controlled) ──
+  const [predatorTarget, setPredatorTarget] = useState(500);
+
+  // ── file import ref ──
+  const fileInputRef = useRef(null);
+
+  /* ════════ FETCH HELPERS ════════ */
+  const fetchConfig = useCallback(async () => {
+    try {
+      const data = await apiGet(ENDPOINTS.SETTINGS.BASE);
+      const merged = {
+        ...config, ...data,
+        strategy: { ...config.strategy, ...data.strategy },
+        scanner: { ...config.scanner, ...data.scanner },
+        data_sources: { ...config.data_sources, ...data.data_sources },
+        stealth: { ...config.stealth, ...data.stealth },
+        confluence: { ...config.confluence, ...data.confluence },
+        notifications: { ...config.notifications, ...data.notifications },
+      };
+      setConfig(merged);
+      setSavedConfig(merged);
+    } catch {
+      notify("Error loading settings — Is backend running?", "error");
+    } finally { setLoading(false); }
+  }, []);
+
+  const fetchApiKeys = useCallback(async () => {
+    setLoadingKeys(true);
+    try {
+      const data = await apiGet(ENDPOINTS.SETTINGS.API_KEYS);
+      setApiKeys(data.keys || []);
+    } catch { /* silent */ }
+    setLoadingKeys(false);
+  }, []);
+
+  const fetchTradingMode = useCallback(async () => {
+    try {
+      const data = await apiGet(ENDPOINTS.SETTINGS.TRADING_MODE);
+      setTradingMode(data.mode || "demo");
+    } catch { /* silent */ }
+  }, []);
+
+  const fetchStatus = useCallback(async () => {
+    try {
+      const data = await apiGet(ENDPOINTS.SETTINGS.STATUS);
+      setSystemStatus(data.status || "ACTIVE");
+    } catch { /* silent */ }
+  }, []);
+
+  const fetchDsHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const data = await apiGet("/api/scanner/data-sources/");
+      setDsHealth(data.sources || {});
+    } catch { /* silent */ }
+    setHealthLoading(false);
+  }, []);
+
+  useEffect(() => {
+    fetchConfig();
+    fetchApiKeys();
+    fetchTradingMode();
+    fetchStatus();
+  }, [fetchConfig, fetchApiKeys, fetchTradingMode, fetchStatus]);
+
+  /* ── auto-refresh status every 30s ── */
+  useEffect(() => {
+    const iv = setInterval(fetchStatus, 30_000);
+    return () => clearInterval(iv);
+  }, [fetchStatus]);
+
+  /* ── Ctrl+S keyboard shortcut ── */
+  useEffect(() => {
+    const handler = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); saveConfig(); } };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [config]);
+
+  /* ════════ SAVE CONFIG ════════ */
+  const saveConfig = async () => {
+    setSaving(true);
+    try {
+      await apiPost(ENDPOINTS.SETTINGS.BASE, config);
+      setSavedConfig({ ...config });
+      setLastSaved(new Date());
+      notify("Configuration saved successfully!");
+    } catch { notify("Error saving settings", "error"); }
+    setSaving(false);
+  };
+
+  /* ════════ EXPORT / IMPORT / RESET ════════ */
+  const exportConfig = async () => {
+    try {
+      const data = await apiPost(ENDPOINTS.SETTINGS.EXPORT);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `wise-profit-config-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notify("Config exported!");
+    } catch { notify("Export failed", "error"); }
+  };
+
+  const importConfig = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text);
+      await apiPost(ENDPOINTS.SETTINGS.IMPORT, payload);
+      notify("Config imported — reloading...");
+      setTimeout(() => { fetchConfig(); }, 500);
+    } catch { notify("Import failed — invalid JSON?", "error"); }
+    e.target.value = "";
+  };
+
+  const resetConfig = () => {
+    setConfirmDialog({
+      open: true, title: "Reset to Defaults?", color: RED,
+      body: "This will overwrite ALL settings with system defaults. This action cannot be undone.",
+      onConfirm: async () => {
+        try {
+          const data = await apiPost(ENDPOINTS.SETTINGS.RESET);
+          notify("Config reset to defaults — reloading...");
+          setTimeout(() => { fetchConfig(); fetchTradingMode(); fetchStatus(); }, 500);
+        } catch { notify("Reset failed", "error"); }
+      },
+    });
+  };
+
+  /* ════════ CONFIG HELPER ════════ */
+  const upd = (section, key, subkey, value) => {
+    setConfig((prev) => {
+      const n = { ...prev };
+      if (subkey) {
+        if (!n[section]) n[section] = {};
+        if (!n[section][key]) n[section][key] = {};
+        n[section][key] = { ...n[section][key], [subkey]: value };
+      } else {
+        if (!n[section]) n[section] = {};
+        n[section] = { ...n[section], [key]: value };
+      }
+      return n;
+    });
+  };
+
+  /* ════════ API-KEY ACTIONS ════════ */
+  const addApiKey = async () => {
+    try {
+      const data = await apiPost(ENDPOINTS.SETTINGS.API_KEYS, newKey);
+      setApiKeys((p) => [...p, data.key]);
+      setAddKeyOpen(false);
+      setNewKey({ exchange: "binance", exchange_name: "Binance", api_key: "", api_secret: "", passphrase: "", label: "" });
+      notify("API key added!");
+    } catch { notify("Failed to add API key", "error"); }
+  };
+
+  const confirmDeleteKey = (id, label) => {
+    setConfirmDialog({
+      open: true, title: "Delete API Key?", color: RED,
+      body: `Remove "${label || id}" and its connection? This cannot be undone.`,
+      onConfirm: async () => {
+        try {
+          await apiDelete(`${ENDPOINTS.SETTINGS.API_KEY_DELETE}/${id}`);
+          setApiKeys((p) => p.filter((k) => k.id !== id));
+          notify("API key deleted");
+        } catch { notify("Failed to delete API key", "error"); }
+      },
+    });
+  };
+
+  const testApiKey = async (id) => {
+    setTestingKey(id);
+    try {
+      const data = await apiGet(`${ENDPOINTS.SETTINGS.API_KEY_TEST}/${id}/test`);
+      if (data.success) {
+        notify(`Connected! Balance: $${data.balance ?? "N/A"}`);
+        setApiKeys((p) => p.map((k) => k.id === id ? { ...k, status: "connected", balance: data.balance } : k));
+      } else {
+        notify(data.message || "Connection test failed", "warning");
+        setApiKeys((p) => p.map((k) => k.id === id ? { ...k, status: "error" } : k));
+      }
+    } catch { notify("Connection test error", "error"); }
+    setTestingKey(null);
+  };
+
+  const testAllKeys = async () => {
+    if (apiKeys.length === 0) return;
+    setTestingAll(true);
+    let ok = 0, fail = 0;
+    for (const k of apiKeys) {
+      try {
+        const data = await apiGet(`${ENDPOINTS.SETTINGS.API_KEY_TEST}/${k.id}/test`);
+        setApiKeys((p) => p.map((x) => x.id === k.id ? { ...x, status: data.success ? "connected" : "error", balance: data.balance } : x));
+        if (data.success) ok++; else fail++;
+      } catch { fail++; }
+    }
+    setTestingAll(false);
+    notify(`Test complete: ${ok} connected, ${fail} failed`);
+  };
+
+  /* ════════ TRADING MODE ════════ */
+  const confirmToggleMode = () => {
+    const next = tradingMode === "demo" ? "real" : "demo";
+    if (next === "real") {
+      setConfirmDialog({
+        open: true, title: "Switch to REAL Mode?", color: ORANGE,
+        body: "Real mode uses ACTUAL FUNDS. Make sure your API keys and risk settings are correct. Are you sure?",
+        onConfirm: () => doToggleMode(next),
+      });
+    } else {
+      doToggleMode(next);
+    }
+  };
+
+  const doToggleMode = async (next) => {
+    setModeLoading(true);
+    try {
+      await apiPost(ENDPOINTS.SETTINGS.TRADING_MODE, { mode: next });
+      setTradingMode(next);
+      notify(`Switched to ${next.toUpperCase()} mode`);
+    } catch { notify("Failed to switch mode", "error"); }
+    setModeLoading(false);
+  };
+
+  /* ════════ PANIC / RESUME ════════ */
+  const confirmPanic = () => {
+    setConfirmDialog({
+      open: true, title: "ACTIVATE KILL SWITCH?", color: RED,
+      body: "This will IMMEDIATELY halt all trading and attempt to CLOSE ALL OPEN POSITIONS. This is an emergency action.",
+      onConfirm: async () => {
+        setKillLoading(true);
+        try {
+          await apiPost(ENDPOINTS.SETTINGS.PANIC);
+          setSystemStatus("HALTED");
+          notify("KILL SWITCH ACTIVATED — Trading halted!", "error");
+        } catch { notify("Panic trigger failed", "error"); }
+        setKillLoading(false);
+      },
+    });
+  };
+
+  const triggerResume = async () => {
+    setKillLoading(true);
+    try {
+      await apiPost(ENDPOINTS.SETTINGS.RESUME);
+      setSystemStatus("ACTIVE");
+      notify("System resumed — Trading enabled!");
+    } catch { notify("Resume failed", "error"); }
+    setKillLoading(false);
+  };
+
+  /* ════════ EXCHANGE PRIORITY ════════ */
+  const moveExchange = (idx, dir) => {
+    const list = [...(config.data_sources?.exchange_priority || [])];
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= list.length) return;
+    [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
+    upd("data_sources", "exchange_priority", null, list);
+  };
+
+  /* ════════ CLAMP HELPER ════════ */
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+  /* ════════ RISK SCORE GAUGE ════════ */
+  const riskScore = (() => {
+    const r = config.risk || {};
+    let score = 50;
+    score += (r.risk_per_trade || 1) * 8;
+    score += (r.max_daily_loss || 100) > 300 ? 15 : 0;
+    score -= r.trailing_stop ? 10 : 0;
+    score -= (r.max_open_positions || 5) <= 3 ? 10 : 0;
+    score += ((r.stop_loss_pct || 0.01) * 100) > 3 ? 10 : 0;
+    return clamp(Math.round(score), 0, 100);
+  })();
+  const riskLabel = riskScore < 40 ? "Conservative" : riskScore < 65 ? "Moderate" : "Aggressive";
+  const riskColor = riskScore < 40 ? GREEN : riskScore < 65 ? GOLD : RED;
+
+  /* ════════ STRATEGY COUNTS ════════ */
+  const enabledStrategies = Object.values(config.strategy?.styles || {}).filter(Boolean).length;
+  const totalStrategies = 6;
+
+  /* ══════════════════════════════════════
+     TAB DEFINITIONS (with badges)
+     ══════════════════════════════════════ */
+  const tabDefs = [
+    { label: "Strategy",  icon: <IoRocket size={16} />,          badge: enabledStrategies },
+    { label: "Risk",      icon: <IoShieldCheckmark size={16} />,  badge: null },
+    { label: "Scanner",   icon: <IoSearch size={16} />,           badge: null },
+    { label: "API Keys",  icon: <IoKeySharp size={16} />,         badge: apiKeys.length },
+    { label: "Controls",  icon: <IoFlash size={16} />,            badge: null },
+    { label: "Advanced",  icon: <IoCog size={16} />,              badge: null },
+  ];
+
+  /* ══════════════════════════════════════
+     RENDER — LOADING
+     ══════════════════════════════════════ */
+  if (loading) return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <VuiBox display="flex" justifyContent="center" py={10}><CircularProgress sx={{ color: CYAN }} /></VuiBox>
+    </DashboardLayout>
+  );
+
+  /* ══════════════════════════════════════
+     RENDER — MAIN
+     ══════════════════════════════════════ */
+  return (
+    <DashboardLayout>
+      <DashboardNavbar />
+      <VuiBox py={3}>
+
+        {/* ─── HEADER ROW ─── */}
+        <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={3} flexWrap="wrap" gap={2}>
+          <VuiBox display="flex" alignItems="center" gap={2}>
+            <VuiBox sx={iconBox(CYAN)}><IoSettingsSharp size={22} /></VuiBox>
+            <VuiBox>
+              <VuiBox display="flex" alignItems="center" gap={1}>
+                <VuiTypography variant="h4" color="white" fontWeight="bold">Engine Settings</VuiTypography>
+                {isDirty && (
+                  <Chip label="UNSAVED" size="small" sx={{
+                    bgcolor: `${ORANGE}25`, color: ORANGE, border: `1px solid ${ORANGE}50`,
+                    fontWeight: 700, fontSize: 10, height: 20,
+                    animation: "pulse 2s infinite",
+                    "@keyframes pulse": { "0%,100%": { opacity: 1 }, "50%": { opacity: 0.5 } },
+                  }} />
+                )}
+              </VuiBox>
+              <VuiBox display="flex" alignItems="center" gap={1}>
+                <VuiTypography variant="caption" color="text">Configure strategies, risk, scanner, keys & trading controls</VuiTypography>
+                {lastSaved && (
+                  <VuiTypography variant="caption" sx={{ color: "#a0aec060", fontSize: 10 }}>
+                    &nbsp;| Last saved: {lastSaved.toLocaleTimeString()}
+                  </VuiTypography>
+                )}
+              </VuiBox>
+            </VuiBox>
+          </VuiBox>
+
+          <VuiBox display="flex" gap={1} alignItems="center" flexWrap="wrap">
+            <Chip label={systemStatus} size="small" sx={{
+              bgcolor: systemStatus === "ACTIVE" ? `${GREEN}25` : `${RED}25`,
+              color: systemStatus === "ACTIVE" ? GREEN : RED,
+              border: `1px solid ${systemStatus === "ACTIVE" ? GREEN : RED}50`,
+              fontWeight: 700, fontSize: 11,
+            }} />
+            <Tooltip title="Export Config"><span>
+              <VuiButton variant="outlined" color="white" size="small" onClick={exportConfig} sx={{ minWidth: 36, p: 0.7 }}>
+                <IoDownload size={16} />
+              </VuiButton>
+            </span></Tooltip>
+            <Tooltip title="Import Config"><span>
+              <VuiButton variant="outlined" color="white" size="small" onClick={() => fileInputRef.current?.click()} sx={{ minWidth: 36, p: 0.7 }}>
+                <IoCloudUpload size={16} />
+              </VuiButton>
+            </span></Tooltip>
+            <input ref={fileInputRef} type="file" accept=".json" hidden onChange={importConfig} />
+            <Tooltip title="Reset to Defaults"><span>
+              <VuiButton variant="outlined" color="error" size="small" onClick={resetConfig} sx={{ minWidth: 36, p: 0.7 }}>
+                <IoReload size={16} />
+              </VuiButton>
+            </span></Tooltip>
+            <VuiButton variant="contained" color="info" onClick={saveConfig} disabled={saving} sx={{ minWidth: 130 }}>
+              {saving ? <CircularProgress size={16} sx={{ color: "#fff" }} /> : <><IoSave size={14} />&nbsp;Save</>}
+            </VuiButton>
+          </VuiBox>
+        </VuiBox>
+
+        {/* ─── TABS ─── */}
+        <Tabs value={tab} onChange={(_, v) => setTab(v)} variant="scrollable" scrollButtons="auto"
+          sx={{
+            mb: 3,
+            bgcolor: "transparent",
+            background: "linear-gradient(127.09deg, rgba(6,11,40,0.94) 19.41%, rgba(10,14,35,0.49) 76.65%)",
+            backdropFilter: "blur(120px)",
+            borderRadius: "16px",
+            border: "1px solid rgba(255,255,255,0.08)",
+            px: 1,
+            "& .MuiTab-root": { color: "#a0aec0", textTransform: "none", fontWeight: 600, fontSize: 14, minHeight: 48, gap: 0.8, transition: "all 0.2s" },
+            "& .MuiTab-root:hover": { color: "#fff", bgcolor: "rgba(255,255,255,0.04)" },
+            "& .Mui-selected": { color: "#fff !important" },
+            "& .MuiTabs-indicator": { background: `linear-gradient(90deg, ${CYAN}, ${TEAL})`, height: 3, borderRadius: 2 },
+            "& .MuiTabs-scrollButtons": { color: "#a0aec0", "&.Mui-disabled": { opacity: 0.2 } },
+            "& .MuiTabScrollButton-root svg": { fill: "#a0aec0" },
+          }}>
+          {tabDefs.map((t, i) => (
+            <Tab key={i} icon={t.icon} iconPosition="start"
+              label={t.badge != null && t.badge > 0
+                ? <Badge badgeContent={t.badge} color="info" sx={{ "& .MuiBadge-badge": { fontSize: 10, minWidth: 16, height: 16 } }}>{t.label}</Badge>
+                : t.label}
+            />
+          ))}
+        </Tabs>
+
+        {/* ═══════════════════════════
+           TAB 0 — STRATEGY
+           ═══════════════════════════ */}
+        {tab === 0 && (
+          <Grid container spacing={3}>
+            {/* Strategy Logic Engines */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                  <VuiBox display="flex" alignItems="center" gap={1.5}>
+                    <VuiBox sx={iconBox(PURPLE)}><IoRocket size={18} /></VuiBox>
+                    <VuiBox>
+                      <VuiTypography variant="h5" color="white" fontWeight="bold">Strategy Logic Engines</VuiTypography>
+                      <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>
+                        {enabledStrategies}/{totalStrategies} active
+                      </VuiTypography>
+                    </VuiBox>
+                  </VuiBox>
+                  <VuiBox display="flex" gap={1}>
+                    <VuiButton variant="outlined" color="success" size="small"
+                      onClick={() => { ["SMC","HARMONICS","ASTRO","SENTIMENT","VOL_PROFILE","LINREG"].forEach((k) => upd("strategy", "styles", k, true)); }}>
+                      Enable All
+                    </VuiButton>
+                    <VuiButton variant="outlined" color="error" size="small"
+                      onClick={() => { ["SMC","HARMONICS","ASTRO","SENTIMENT","VOL_PROFILE","LINREG"].forEach((k) => upd("strategy", "styles", k, false)); }}>
+                      Disable All
+                    </VuiButton>
+                  </VuiBox>
+                </VuiBox>
+                <Grid container spacing={2}>
+                  {[
+                    { key: "SMC", label: "ICT / Smart Money Concepts", desc: "Order Blocks, FVG, BOS", color: CYAN },
+                    { key: "HARMONICS", label: "Harmonic Patterns", desc: "Gartley, Butterfly, Bat", color: PURPLE },
+                    { key: "ASTRO", label: "Financial Astrology", desc: "Lunar Phases, Retrogrades", color: GOLD },
+                    { key: "SENTIMENT", label: "AI Sentiment Analysis", desc: "News, Social Media", color: TEAL },
+                    { key: "VOL_PROFILE", label: "Volume Profile (VPVR)", desc: "Point of Control (POC)", color: ORANGE },
+                    { key: "LINREG", label: "Linear Regression", desc: "Mean Reversion Channels", color: LIME },
+                  ].map((item) => (
+                    <Grid item xs={12} md={6} lg={4} key={item.key}>
+                      <VuiBox sx={accentCard(item.color)}>
+                        <VuiBox display="flex" justifyContent="space-between" alignItems="center">
+                          <VuiBox>
+                            <VuiTypography variant="button" color="white" fontWeight="bold">{item.label}</VuiTypography>
+                            <VuiTypography variant="caption" sx={{ color: "#a0aec0", display: "block" }}>{item.desc}</VuiTypography>
+                          </VuiBox>
+                          <Switch checked={!!config.strategy?.styles?.[item.key]}
+                            onChange={(e) => upd("strategy", "styles", item.key, e.target.checked)}
+                            sx={{ "& .MuiSwitch-thumb": { bgcolor: config.strategy?.styles?.[item.key] ? item.color : undefined } }} />
+                        </VuiBox>
+                      </VuiBox>
+                    </Grid>
+                  ))}
+                </Grid>
+              </VuiBox>
+            </Grid>
+
+            {/* Confluence Threshold + Timeframe */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={1}>
+                  <VuiBox sx={iconBox(TEAL)}><IoSpeedometer size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h6" color="white" fontWeight="bold">Confluence Threshold</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Minimum score (0-100) to trigger a trade</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <Slider value={config.strategy?.confluence_threshold ?? 75}
+                  onChange={(_, v) => upd("strategy", "confluence_threshold", null, v)}
+                  min={10} max={100} step={5}
+                  marks={[{ value: 10, label: "10" }, { value: 50, label: "50" }, { value: 75, label: "75" }, { value: 100, label: "100" }]}
+                  sx={{ color: TEAL, mt: 1, "& .MuiSlider-markLabel": { color: "#a0aec0" } }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={1.5}>
+                  <VuiBox sx={iconBox(CYAN)}><IoTime size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h6" color="white" fontWeight="bold">Default Timeframe</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Chart timeframe for analysis</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiBox display="flex" gap={1} flexWrap="wrap">
+                  {["1m", "5m", "15m", "1h", "4h", "1d"].map((tf) => (
+                    <Chip key={tf} label={tf} onClick={() => upd("strategy", "timeframe", null, tf)}
+                      sx={{
+                        cursor: "pointer", fontWeight: 700, color: "#fff", px: 1.5,
+                        bgcolor: config.strategy?.timeframe === tf ? `${CYAN}30` : "rgba(255,255,255,0.06)",
+                        border: `1px solid ${config.strategy?.timeframe === tf ? CYAN : "rgba(255,255,255,0.1)"}`,
+                        "&:hover": { bgcolor: `${CYAN}45` },
+                      }} />
+                  ))}
+                </VuiBox>
+              </VuiBox>
+            </Grid>
+
+            {/* Strategy Weights */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={1}>
+                  <VuiBox sx={iconBox(GOLD)}><IoSwapHorizontal size={18} /></VuiBox>
+                  <VuiTypography variant="h5" color="white" fontWeight="bold">Strategy Weight Tuning</VuiTypography>
+                </VuiBox>
+                <VuiTypography variant="caption" sx={{ color: "#a0aec0", mb: 1.5, display: "block" }}>Adjust importance of each factor (0.0 - 5.0)</VuiTypography>
+                <Grid container spacing={2}>
+                  {Object.keys(config.strategy?.weights || {}).map((wKey) => (
+                    <Grid item xs={6} sm={4} md={3} key={wKey}>
+                      <VuiBox sx={accentCard(TEAL)}>
+                        <VuiTypography variant="caption" color="white" fontWeight="bold" sx={{ display: "block", mb: 0.5 }}>
+                          {wKey.replace("WEIGHT_", "").replace(/_/g, " ")}
+                        </VuiTypography>
+                        <VuiInput type="number" inputProps={{ step: 0.1, min: 0, max: 5 }}
+                          value={config.strategy.weights[wKey] ?? 1}
+                          onChange={(e) => upd("strategy", "weights", wKey, clamp(parseFloat(e.target.value) || 0, 0, 5))} />
+                      </VuiBox>
+                    </Grid>
+                  ))}
+                  {Object.keys(config.strategy?.weights || {}).length === 0 && (
+                    <Grid item xs={12}>
+                      <VuiTypography variant="body2" sx={{ color: "#a0aec0", textAlign: "center", py: 3 }}>
+                        No weights yet. Enable strategies above and save to populate.
+                      </VuiTypography>
+                    </Grid>
+                  )}
+                </Grid>
+              </VuiBox>
+            </Grid>
+
+            {/* Custom Asset List */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={1}>
+                  <VuiBox sx={iconBox(PINK)}><IoSearch size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Custom Asset List</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Comma-separated. Leave empty for auto-scan.</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiInput multiline rows={3}
+                  value={config.strategy?.assets?.join(", ") || ""}
+                  onChange={(e) => upd("strategy", "assets", null, e.target.value.split(",").map((s) => s.trim()).filter(Boolean))}
+                  placeholder="BTC/USDT, ETH/USDT, AAPL, XAUUSD..." />
+              </VuiBox>
+            </Grid>
+          </Grid>
+        )}
+
+        {/* ═══════════════════════════
+           TAB 1 — RISK MANAGEMENT
+           ═══════════════════════════ */}
+        {tab === 1 && (
+          <Grid container spacing={3}>
+            {/* Risk Score Gauge */}
+            <Grid item xs={12} md={4}>
+              <VuiBox sx={{ ...glassCard, textAlign: "center" }}>
+                <VuiTypography variant="h6" color="white" mb={2}>Risk Profile</VuiTypography>
+                <VuiBox sx={{ position: "relative", display: "inline-flex" }}>
+                  <CircularProgress variant="determinate" value={riskScore} size={120} thickness={6}
+                    sx={{ color: riskColor, "& .MuiCircularProgress-circle": { strokeLinecap: "round" } }} />
+                  <VuiBox sx={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center" }}>
+                    <VuiTypography variant="h3" sx={{ color: riskColor, fontWeight: 800 }}>{riskScore}</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0", fontSize: 10 }}>/100</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiTypography variant="button" sx={{ color: riskColor, mt: 1, display: "block", fontWeight: 700 }}>{riskLabel}</VuiTypography>
+              </VuiBox>
+            </Grid>
+
+            {/* Risk Presets */}
+            <Grid item xs={12} md={8}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="h6" color="white" mb={2}>Quick Presets</VuiTypography>
+                <Grid container spacing={2}>
+                  {Object.entries(RISK_PRESETS).map(([name, preset]) => {
+                    const c = name === "Conservative" ? GREEN : name === "Moderate" ? GOLD : RED;
+                    return (
+                      <Grid item xs={12} sm={4} key={name}>
+                        <VuiBox sx={{ ...accentCard(c), cursor: "pointer", textAlign: "center", transition: "all 0.2s", "&:hover": { transform: "translateY(-2px)", border: `1px solid ${c}` } }}
+                          onClick={() => setConfig((p) => ({ ...p, risk: { ...p.risk, ...preset } }))}>
+                          <VuiTypography variant="button" sx={{ color: c, fontWeight: 800 }}>{name}</VuiTypography>
+                          <VuiTypography variant="caption" sx={{ color: "#a0aec0", display: "block", mt: 0.5 }}>
+                            {preset.risk_per_trade}% risk · ${preset.max_daily_loss} max loss
+                          </VuiTypography>
+                          <VuiTypography variant="caption" sx={{ color: "#a0aec070", display: "block" }}>
+                            {preset.max_open_positions} positions · {preset.cooldown_minutes}min cooldown
+                          </VuiTypography>
+                        </VuiBox>
+                      </Grid>
+                    );
+                  })}
+                </Grid>
+              </VuiBox>
+            </Grid>
+
+            {/* Core Risk Fields */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(RED)}><IoShieldCheckmark size={18} /></VuiBox>
+                  <VuiTypography variant="h5" color="white" fontWeight="bold">Risk Parameters</VuiTypography>
+                </VuiBox>
+
+                <Grid container spacing={2}>
+                  {[
+                    { key: "risk_per_trade", label: "Risk/Trade (%)", def: 1, min: 0.1, max: 25, step: 0.1, color: CYAN, tip: "Max % of account risked per position" },
+                    { key: "max_daily_loss", label: "Max Daily Loss ($)", def: 100, min: 1, max: 100000, step: 1, color: RED, tip: "Stop trading if daily loss exceeds this" },
+                    { key: "stop_loss_pct", label: "Stop Loss (%)", def: 1, min: 0.1, max: 50, step: 0.1, color: ORANGE, tip: "Default SL distance", pctConvert: true },
+                    { key: "take_profit_pct", label: "Take Profit (%)", def: 2, min: 0.1, max: 100, step: 0.1, color: GREEN, tip: "Default TP distance", pctConvert: true },
+                    { key: "max_drawdown", label: "Max Drawdown (%)", def: 10, min: 1, max: 50, step: 1, color: PINK, tip: "Halt if drawdown exceeds this" },
+                    { key: "max_open_positions", label: "Max Open Positions", def: 5, min: 1, max: 50, step: 1, color: PURPLE, tip: "Max simultaneous positions" },
+                    { key: "max_consecutive_losses", label: "Max Consec. Losses", def: 3, min: 1, max: 20, step: 1, color: GOLD, tip: "Cooldown after this many losses" },
+                    { key: "cooldown_minutes", label: "Cooldown (min)", def: 30, min: 0, max: 1440, step: 5, color: TEAL, tip: "Wait time after loss streak" },
+                  ].map((f) => {
+                    const raw = config.risk?.[f.key] ?? (f.pctConvert ? f.def / 100 : f.def);
+                    const display = f.pctConvert ? (raw * 100) : raw;
+                    return (
+                      <Grid item xs={6} sm={4} md={3} key={f.key}>
+                        <VuiBox sx={accentCard(f.color)}>
+                          <VuiBox display="flex" alignItems="center" gap={0.5} mb={0.5}>
+                            <VuiTypography variant="caption" color="white" fontWeight="bold">{f.label}</VuiTypography>
+                            <Tooltip title={f.tip} arrow><IoHelpCircle size={12} color="#a0aec0" /></Tooltip>
+                          </VuiBox>
+                          <VuiInput type="number" inputProps={{ step: f.step, min: f.min, max: f.max }}
+                            value={Number(display.toFixed(2))}
+                            onChange={(e) => {
+                              let v = clamp(parseFloat(e.target.value) || 0, f.min, f.max);
+                              upd("risk", f.key, null, f.pctConvert ? v / 100 : v);
+                            }} />
+                        </VuiBox>
+                      </Grid>
+                    );
+                  })}
+
+                  {/* Trailing Stop Toggle */}
+                  <Grid item xs={6} sm={4} md={3}>
+                    <VuiBox sx={accentCard(LIME)}>
+                      <VuiBox display="flex" justifyContent="space-between" alignItems="center">
+                        <VuiBox>
+                          <VuiTypography variant="caption" color="white" fontWeight="bold">Trailing Stop</VuiTypography>
+                          <VuiTypography variant="caption" sx={{ color: "#a0aec0", display: "block", fontSize: 10 }}>Auto-adjust SL as price moves</VuiTypography>
+                        </VuiBox>
+                        <Switch checked={!!config.risk?.trailing_stop} onChange={(e) => upd("risk", "trailing_stop", null, e.target.checked)} />
+                      </VuiBox>
+                    </VuiBox>
+                  </Grid>
+                </Grid>
+
+                {/* Extra risk params from config */}
+                {(() => {
+                  const knownKeys = ["risk_per_trade", "max_daily_loss", "stop_loss_pct", "take_profit_pct", "max_drawdown", "max_open_positions", "max_consecutive_losses", "cooldown_minutes", "trailing_stop"];
+                  const extra = Object.entries(config.risk || {}).filter(([k]) => !knownKeys.includes(k));
+                  return extra.length > 0 ? (
+                    <>
+                      <Divider sx={{ my: 2, background: "rgba(255,255,255,0.06)" }} />
+                      <VuiTypography variant="caption" color="white" fontWeight="bold" mb={1} display="block">Additional Parameters</VuiTypography>
+                      <Grid container spacing={2}>
+                        {extra.map(([k, v]) => (
+                          <Grid item xs={6} sm={4} md={3} key={k}>
+                            <VuiBox sx={accentCard(TEAL)}>
+                              <VuiTypography variant="caption" color="white" fontWeight="bold" display="block" mb={0.5}>
+                                {k.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())}
+                              </VuiTypography>
+                              {typeof v === "boolean"
+                                ? <Switch checked={v} onChange={(e) => upd("risk", k, null, e.target.checked)} />
+                                : <VuiInput type="number" value={v} onChange={(e) => upd("risk", k, null, parseFloat(e.target.value) || 0)} />}
+                            </VuiBox>
+                          </Grid>
+                        ))}
+                      </Grid>
+                    </>
+                  ) : null;
+                })()}
+              </VuiBox>
+            </Grid>
+          </Grid>
+        )}
+
+        {/* ═══════════════════════════
+           TAB 2 — SCANNER & DATA
+           ═══════════════════════════ */}
+        {tab === 2 && (
+          <Grid container spacing={3}>
+            {/* Scanner toggles */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                  <VuiBox display="flex" alignItems="center" gap={1.5}>
+                    <VuiBox sx={iconBox(TEAL)}><IoSearch size={18} /></VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Market Scanner</VuiTypography>
+                  </VuiBox>
+                  <VuiButton variant="outlined" color="info" size="small" onClick={fetchDsHealth} disabled={healthLoading}>
+                    {healthLoading ? <CircularProgress size={14} sx={{ color: CYAN }} /> : <IoRefresh size={14} />}&nbsp;Check Health
+                  </VuiButton>
+                </VuiBox>
+                <Grid container spacing={2}>
+                  {[
+                    { key: "enabled", label: "Enable Scanner", desc: "Auto-scan markets", color: GREEN },
+                    { key: "use_multi_source", label: "Multi-Source Mode", desc: "Multiple APIs with fallback", color: CYAN },
+                    { key: "fallback_on_error", label: "Auto Fallback", desc: "Switch source on errors", color: ORANGE },
+                  ].map((s) => (
+                    <Grid item xs={12} md={4} key={s.key}>
+                      <VuiBox sx={accentCard(s.color)}>
+                        <VuiBox display="flex" justifyContent="space-between" alignItems="center">
+                          <VuiBox>
+                            <VuiTypography variant="button" color="white" fontWeight="bold">{s.label}</VuiTypography>
+                            <VuiTypography variant="caption" sx={{ color: "#a0aec0", display: "block" }}>{s.desc}</VuiTypography>
+                          </VuiBox>
+                          <Switch checked={config.scanner?.[s.key] ?? true} onChange={(e) => upd("scanner", s.key, null, e.target.checked)} />
+                        </VuiBox>
+                      </VuiBox>
+                    </Grid>
+                  ))}
+                </Grid>
+              </VuiBox>
+            </Grid>
+
+            {/* Sliders */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="h6" color="white" mb={1}>
+                  Top Coins: <b style={{ color: CYAN }}>{config.scanner?.top_coins_limit || 100}</b>
+                </VuiTypography>
+                <Slider value={config.scanner?.top_coins_limit || 100} onChange={(_, v) => upd("scanner", "top_coins_limit", null, v)}
+                  min={20} max={200} step={10}
+                  marks={[{ value: 20, label: "20" }, { value: 100, label: "100" }, { value: 200, label: "200" }]}
+                  sx={{ color: CYAN, "& .MuiSlider-markLabel": { color: "#a0aec0" } }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="h6" color="white" mb={1}>
+                  Scan Interval: <b style={{ color: CYAN }}>{config.scanner?.scan_interval_minutes || 5} min</b>
+                </VuiTypography>
+                <Slider value={config.scanner?.scan_interval_minutes || 5} onChange={(_, v) => upd("scanner", "scan_interval_minutes", null, v)}
+                  min={1} max={60} step={1}
+                  marks={[{ value: 1, label: "1m" }, { value: 5, label: "5m" }, { value: 15, label: "15m" }, { value: 60, label: "1h" }]}
+                  sx={{ color: CYAN, "& .MuiSlider-markLabel": { color: "#a0aec0" } }} />
+              </VuiBox>
+            </Grid>
+
+            {/* Numeric fields + retry */}
+            <Grid item xs={12} md={3}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="button" color="white" fontWeight="bold">Min Market Cap ($)</VuiTypography>
+                <VuiInput type="number" value={config.scanner?.min_market_cap || 10_000_000}
+                  onChange={(e) => upd("scanner", "min_market_cap", null, Math.max(0, parseInt(e.target.value) || 0))} sx={{ mt: 1 }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={3}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="button" color="white" fontWeight="bold">Min 24h Volume ($)</VuiTypography>
+                <VuiInput type="number" value={config.scanner?.min_volume_24h || 1_000_000}
+                  onChange={(e) => upd("scanner", "min_volume_24h", null, Math.max(0, parseInt(e.target.value) || 0))} sx={{ mt: 1 }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={2}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="button" color="white" fontWeight="bold">Cache (min)</VuiTypography>
+                <VuiInput type="number" value={config.data_sources?.cache_ttl_minutes || 15}
+                  onChange={(e) => upd("data_sources", "cache_ttl_minutes", null, clamp(parseInt(e.target.value) || 1, 1, 1440))} sx={{ mt: 1 }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={2}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="button" color="white" fontWeight="bold">Retries</VuiTypography>
+                <VuiInput type="number" value={config.data_sources?.retry_attempts || 3}
+                  onChange={(e) => upd("data_sources", "retry_attempts", null, clamp(parseInt(e.target.value) || 1, 1, 10))} sx={{ mt: 1 }} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={2}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="button" color="white" fontWeight="bold">Retry Delay (s)</VuiTypography>
+                <VuiInput type="number" value={config.data_sources?.retry_delay_seconds || 5}
+                  onChange={(e) => upd("data_sources", "retry_delay_seconds", null, clamp(parseInt(e.target.value) || 1, 1, 120))} sx={{ mt: 1 }} />
+              </VuiBox>
+            </Grid>
+
+            {/* Asset Types */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiTypography variant="h6" color="white" mb={1.5}>Asset Types to Scan</VuiTypography>
+                <VuiBox display="flex" gap={2} flexWrap="wrap">
+                  {[
+                    { key: "include_crypto", label: "Crypto", color: GOLD },
+                    { key: "include_forex", label: "Forex", color: CYAN },
+                    { key: "include_stocks", label: "Stocks", color: GREEN },
+                  ].map((a) => (
+                    <Chip key={a.key} label={a.label} onClick={() => upd("scanner", a.key, null, !config.scanner?.[a.key])}
+                      sx={{
+                        cursor: "pointer", fontWeight: 700, color: "#fff", px: 1,
+                        bgcolor: config.scanner?.[a.key] ? `${a.color}30` : "rgba(255,255,255,0.06)",
+                        border: `1px solid ${config.scanner?.[a.key] ? a.color : "rgba(255,255,255,0.1)"}`,
+                        "&:hover": { bgcolor: `${a.color}45` },
+                      }} />
+                  ))}
+                </VuiBox>
+              </VuiBox>
+            </Grid>
+
+            {/* Exchange Priority */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(PURPLE)}><IoSwapHorizontal size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h6" color="white" fontWeight="bold">Exchange Priority Order</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Higher = tried first. Use arrows to reorder.</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiBox display="flex" flexDirection="column" gap={1}>
+                  {(config.data_sources?.exchange_priority || []).map((ex, idx) => (
+                    <VuiBox key={ex} display="flex" alignItems="center" gap={1.5}
+                      sx={{ ...accentCard(idx === 0 ? GOLD : TEAL), py: 1.2, px: 2 }}>
+                      <VuiTypography variant="caption" sx={{ color: idx === 0 ? GOLD : "#a0aec0", fontWeight: 800, minWidth: 20 }}>#{idx + 1}</VuiTypography>
+                      <VuiTypography variant="button" color="white" fontWeight="bold" sx={{ flex: 1 }}>
+                        {ex.charAt(0).toUpperCase() + ex.slice(1)}
+                      </VuiTypography>
+                      <VuiBox display="flex" gap={0.3}>
+                        <VuiButton variant="text" size="small" onClick={() => moveExchange(idx, -1)} disabled={idx === 0}
+                          sx={{ minWidth: 28, p: 0.3, color: "#a0aec0" }}><IoArrowUp size={14} /></VuiButton>
+                        <VuiButton variant="text" size="small"
+                          onClick={() => moveExchange(idx, 1)}
+                          disabled={idx === (config.data_sources?.exchange_priority || []).length - 1}
+                          sx={{ minWidth: 28, p: 0.3, color: "#a0aec0" }}><IoArrowDown size={14} /></VuiButton>
+                      </VuiBox>
+                    </VuiBox>
+                  ))}
+                </VuiBox>
+              </VuiBox>
+            </Grid>
+
+            {/* Data Source Health */}
+            {Object.keys(dsHealth).length > 0 && (
+              <Grid item xs={12}>
+                <VuiBox sx={{ ...glassCard, border: `1px solid ${CYAN}30` }}>
+                  <VuiTypography variant="h6" color="white" mb={1.5}>Data Source Health</VuiTypography>
+                  <Grid container spacing={1}>
+                    {Object.entries(dsHealth).map(([src, ok]) => (
+                      <Grid item xs={6} sm={4} md={3} key={src}>
+                        <VuiBox display="flex" alignItems="center" gap={1}>
+                          {ok ? <IoCheckmarkCircle color={GREEN} size={18} /> : <IoCloseCircle color={RED} size={18} />}
+                          <VuiTypography variant="caption" sx={{ color: ok ? GREEN : RED }}>{src}</VuiTypography>
+                        </VuiBox>
+                      </Grid>
+                    ))}
+                  </Grid>
+                </VuiBox>
+              </Grid>
+            )}
+          </Grid>
+        )}
+
+        {/* ═══════════════════════════
+           TAB 3 — API KEYS & EXCHANGES
+           ═══════════════════════════ */}
+        {tab === 3 && (
+          <Grid container spacing={3}>
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                  <VuiBox display="flex" alignItems="center" gap={1.5}>
+                    <VuiBox sx={iconBox(GOLD)}><IoKeySharp size={18} /></VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">API Key Manager</VuiTypography>
+                  </VuiBox>
+                  <VuiBox display="flex" gap={1}>
+                    {apiKeys.length > 0 && (
+                      <VuiButton variant="outlined" color="success" size="small" onClick={testAllKeys} disabled={testingAll}>
+                        {testingAll ? <CircularProgress size={14} sx={{ color: GREEN }} /> : <IoFlash size={14} />}&nbsp;Test All
+                      </VuiButton>
+                    )}
+                    <VuiButton variant="outlined" color="info" size="small" onClick={fetchApiKeys} disabled={loadingKeys}>
+                      <IoRefresh size={14} />&nbsp;Refresh
+                    </VuiButton>
+                    <VuiButton variant="contained" color="info" size="small" onClick={() => setAddKeyOpen(true)}>
+                      <IoAdd size={14} />&nbsp;Add Key
+                    </VuiButton>
+                  </VuiBox>
+                </VuiBox>
+
+                {(loadingKeys || testingAll) && <LinearProgress sx={{ mb: 2, bgcolor: "rgba(255,255,255,0.05)", "& .MuiLinearProgress-bar": { bgcolor: CYAN } }} />}
+
+                {apiKeys.length === 0 ? (
+                  <VuiBox textAlign="center" py={4}>
+                    <IoKeySharp size={40} color="#a0aec0" style={{ opacity: 0.3 }} />
+                    <VuiTypography variant="body2" sx={{ color: "#a0aec0", mt: 1 }}>No API keys configured. Add one to connect to exchanges.</VuiTypography>
+                  </VuiBox>
+                ) : (
+                  <Grid container spacing={2}>
+                    {apiKeys.map((k) => {
+                      const sc = k.status === "connected" ? GREEN : k.status === "error" ? RED : ORANGE;
+                      return (
+                        <Grid item xs={12} md={6} key={k.id}>
+                          <VuiBox sx={accentCard(sc)}>
+                            <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={1}>
+                              <VuiBox>
+                                <VuiTypography variant="button" color="white" fontWeight="bold">
+                                  {k.exchange_name || k.exchange} {k.label && `— ${k.label}`}
+                                </VuiTypography>
+                                <VuiBox display="flex" alignItems="center" gap={0.5} mt={0.3}>
+                                  <Chip label={k.status || "pending"} size="small" sx={{ bgcolor: `${sc}25`, color: sc, fontWeight: 700, fontSize: 10, height: 20 }} />
+                                  {k.balance != null && <VuiTypography variant="caption" sx={{ color: GREEN }}>&nbsp;${k.balance}</VuiTypography>}
+                                  {k.created_at && (
+                                    <VuiTypography variant="caption" sx={{ color: "#a0aec060", fontSize: 9, ml: 1 }}>
+                                      Added {new Date(k.created_at).toLocaleDateString()}
+                                    </VuiTypography>
+                                  )}
+                                </VuiBox>
+                              </VuiBox>
+                              <VuiBox display="flex" gap={0.5}>
+                                <Tooltip title="Test Connection"><span>
+                                  <VuiButton variant="outlined" color="info" size="small" onClick={() => testApiKey(k.id)} disabled={testingKey === k.id} sx={{ minWidth: 36, p: 0.5 }}>
+                                    {testingKey === k.id ? <CircularProgress size={14} sx={{ color: CYAN }} /> : <IoFlash size={14} />}
+                                  </VuiButton>
+                                </span></Tooltip>
+                                <Tooltip title="Delete"><span>
+                                  <VuiButton variant="outlined" color="error" size="small" onClick={() => confirmDeleteKey(k.id, k.label || k.exchange_name)} sx={{ minWidth: 36, p: 0.5 }}>
+                                    <IoTrash size={14} />
+                                  </VuiButton>
+                                </span></Tooltip>
+                              </VuiBox>
+                            </VuiBox>
+                            <VuiTypography variant="caption" sx={{ color: "#a0aec0", fontFamily: "monospace" }}>
+                              Key: {k.api_key ? `${k.api_key.slice(0, 8)}...` : "N/A"} &nbsp;|&nbsp; Secret: {k.api_secret}
+                            </VuiTypography>
+                          </VuiBox>
+                        </Grid>
+                      );
+                    })}
+                  </Grid>
+                )}
+              </VuiBox>
+            </Grid>
+
+            {/* Direct Exchange Config */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                  <VuiTypography variant="h6" sx={{ color: GOLD }} fontWeight="bold">BINANCE / BYBIT</VuiTypography>
+                  <Switch checked={!!config.exchanges?.binance?.enabled} onChange={(e) => upd("exchanges", "binance", "enabled", e.target.checked)} />
+                </VuiBox>
+                <VuiInput placeholder="API Key" value={config.exchanges?.binance?.api_key || ""}
+                  onChange={(e) => upd("exchanges", "binance", "api_key", e.target.value)} sx={{ mb: 1.5 }} />
+                <VuiInput placeholder="API Secret" type="password" value={config.exchanges?.binance?.secret || ""}
+                  onChange={(e) => upd("exchanges", "binance", "secret", e.target.value)} />
+              </VuiBox>
+            </Grid>
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={2}>
+                  <VuiTypography variant="h6" sx={{ color: CYAN }} fontWeight="bold">MetaTrader 5 (Forex/Indices)</VuiTypography>
+                  <Switch checked={!!config.exchanges?.mt5?.enabled} onChange={(e) => upd("exchanges", "mt5", "enabled", e.target.checked)} />
+                </VuiBox>
+                <VuiInput placeholder="Login ID" value={config.exchanges?.mt5?.login || ""}
+                  onChange={(e) => upd("exchanges", "mt5", "login", e.target.value)} sx={{ mb: 1.5 }} />
+                <VuiInput placeholder="Server" value={config.exchanges?.mt5?.server || ""}
+                  onChange={(e) => upd("exchanges", "mt5", "server", e.target.value)} sx={{ mb: 1.5 }} />
+                <VuiInput placeholder="Password" type="password" value={config.exchanges?.mt5?.password || ""}
+                  onChange={(e) => upd("exchanges", "mt5", "password", e.target.value)} />
+              </VuiBox>
+            </Grid>
+
+            {/* Add Key Dialog */}
+            <Dialog open={addKeyOpen} onClose={() => setAddKeyOpen(false)} maxWidth="sm" fullWidth
+              PaperProps={{ sx: { bgcolor: "#0f1535", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "16px" } }}>
+              <DialogTitle sx={{ color: "#fff" }}>Add API Key</DialogTitle>
+              <DialogContent>
+                <VuiBox display="flex" flexDirection="column" gap={2} mt={1}>
+                  <VuiBox>
+                    <VuiTypography variant="caption" color="text" mb={0.5} display="block">Exchange</VuiTypography>
+                    <VuiBox display="flex" gap={1} flexWrap="wrap">
+                      {["binance", "kucoin", "bybit", "okx", "kraken", "bitget", "coinbase"].map((ex) => (
+                        <Chip key={ex} label={ex.charAt(0).toUpperCase() + ex.slice(1)}
+                          onClick={() => setNewKey((p) => ({ ...p, exchange: ex, exchange_name: ex.charAt(0).toUpperCase() + ex.slice(1) }))}
+                          sx={{
+                            cursor: "pointer", fontWeight: 700, color: "#fff",
+                            bgcolor: newKey.exchange === ex ? `${CYAN}30` : "rgba(255,255,255,0.06)",
+                            border: `1px solid ${newKey.exchange === ex ? CYAN : "rgba(255,255,255,0.1)"}`,
+                          }} />
+                      ))}
+                    </VuiBox>
+                  </VuiBox>
+                  <VuiInput placeholder="Label (optional)" value={newKey.label}
+                    onChange={(e) => setNewKey((p) => ({ ...p, label: e.target.value }))} />
+                  <VuiInput placeholder="API Key" value={newKey.api_key}
+                    onChange={(e) => setNewKey((p) => ({ ...p, api_key: e.target.value }))} />
+                  <VuiInput placeholder="API Secret" type="password" value={newKey.api_secret}
+                    onChange={(e) => setNewKey((p) => ({ ...p, api_secret: e.target.value }))} />
+                  <VuiInput placeholder="Passphrase (if required)" value={newKey.passphrase}
+                    onChange={(e) => setNewKey((p) => ({ ...p, passphrase: e.target.value }))} />
+                </VuiBox>
+              </DialogContent>
+              <DialogActions sx={{ p: 2 }}>
+                <VuiButton variant="outlined" color="white" onClick={() => setAddKeyOpen(false)}>Cancel</VuiButton>
+                <VuiButton variant="contained" color="info" onClick={addApiKey} disabled={!newKey.api_key || !newKey.api_secret}>Add Key</VuiButton>
+              </DialogActions>
+            </Dialog>
+          </Grid>
+        )}
+
+        {/* ═══════════════════════════
+           TAB 4 — TRADING CONTROLS
+           ═══════════════════════════ */}
+        {tab === 4 && (
+          <Grid container spacing={3}>
+            {/* Trading Mode */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(tradingMode === "real" ? GREEN : PURPLE)}><IoSwapHorizontal size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Trading Mode</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Switch between demo and real trading</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiBox sx={{ ...accentCard(tradingMode === "real" ? GREEN : PURPLE), textAlign: "center", py: 4 }}>
+                  <VuiTypography variant="h2" sx={{ color: tradingMode === "real" ? GREEN : PURPLE, fontWeight: 800, mb: 1 }}>
+                    {tradingMode.toUpperCase()}
+                  </VuiTypography>
+                  <VuiTypography variant="body2" sx={{ color: "#a0aec0", mb: 3 }}>
+                    {tradingMode === "real" ? "Real money is being used. Be cautious." : "Paper trading — no real funds at risk."}
+                  </VuiTypography>
+                  <VuiButton variant="contained" color={tradingMode === "real" ? "warning" : "success"}
+                    onClick={confirmToggleMode} disabled={modeLoading} sx={{ minWidth: 180 }}>
+                    {modeLoading ? <CircularProgress size={18} sx={{ color: "#fff" }} /> : `Switch to ${tradingMode === "demo" ? "REAL" : "DEMO"}`}
+                  </VuiButton>
+                </VuiBox>
+                {tradingMode === "real" && (
+                  <VuiBox mt={2} display="flex" alignItems="center" gap={1} sx={{ bgcolor: `${ORANGE}15`, borderRadius: "10px", p: 1.5 }}>
+                    <IoWarning color={ORANGE} size={18} />
+                    <VuiTypography variant="caption" sx={{ color: ORANGE }}>REAL MODE — trades use actual funds.</VuiTypography>
+                  </VuiBox>
+                )}
+              </VuiBox>
+            </Grid>
+
+            {/* Kill Switch */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(systemStatus === "ACTIVE" ? GREEN : RED)}>
+                    {systemStatus === "ACTIVE" ? <IoPlayCircle size={18} /> : <IoStopCircle size={18} />}
+                  </VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Emergency Kill Switch</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Halt all trading &amp; liquidate positions</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <VuiBox sx={{ ...accentCard(systemStatus === "ACTIVE" ? GREEN : RED), textAlign: "center", py: 4 }}>
+                  <VuiTypography variant="h2" sx={{ color: systemStatus === "ACTIVE" ? GREEN : RED, fontWeight: 800, mb: 1 }}>
+                    {systemStatus}
+                  </VuiTypography>
+                  <VuiTypography variant="body2" sx={{ color: "#a0aec0", mb: 3 }}>
+                    {systemStatus === "ACTIVE" ? "System is running normally" : "ALL TRADING IS HALTED"}
+                  </VuiTypography>
+                  {systemStatus === "ACTIVE" ? (
+                    <VuiButton variant="contained" color="error" onClick={confirmPanic} disabled={killLoading} sx={{ minWidth: 180 }}>
+                      {killLoading ? <CircularProgress size={18} sx={{ color: "#fff" }} /> : <><IoAlert size={16} />&nbsp;ACTIVATE KILL SWITCH</>}
+                    </VuiButton>
+                  ) : (
+                    <VuiButton variant="contained" color="success" onClick={triggerResume} disabled={killLoading} sx={{ minWidth: 180 }}>
+                      {killLoading ? <CircularProgress size={18} sx={{ color: "#fff" }} /> : <><IoPlayCircle size={16} />&nbsp;RESUME TRADING</>}
+                    </VuiButton>
+                  )}
+                </VuiBox>
+                {systemStatus === "HALTED" && (
+                  <VuiBox mt={2} display="flex" alignItems="center" gap={1} sx={{ bgcolor: `${RED}15`, borderRadius: "10px", p: 1.5 }}>
+                    <IoAlert color={RED} size={18} />
+                    <VuiTypography variant="caption" sx={{ color: RED }}>Kill switch ACTIVE — open positions have been closed.</VuiTypography>
+                  </VuiBox>
+                )}
+              </VuiBox>
+            </Grid>
+
+            {/* Predator Target (controlled state) */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(GOLD)}><IoFlash size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Predator Mode — Daily Target</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Set the daily profit target for the Wealth Manager</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+                <Grid container spacing={2} alignItems="flex-end">
+                  <Grid item xs={12} sm={4}>
+                    <VuiBox sx={accentCard(GOLD)}>
+                      <VuiTypography variant="caption" color="white" fontWeight="bold" display="block" mb={0.5}>Target ($)</VuiTypography>
+                      <VuiInput type="number" value={predatorTarget}
+                        onChange={(e) => setPredatorTarget(clamp(parseFloat(e.target.value) || 0, 1, 1_000_000))}
+                        inputProps={{ min: 1, step: 10 }} />
+                    </VuiBox>
+                  </Grid>
+                  <Grid item xs={12} sm={4}>
+                    <VuiButton variant="contained" color="warning" onClick={async () => {
+                      try {
+                        await apiPost(ENDPOINTS.SETTINGS.PREDATOR_TARGET, { target: predatorTarget });
+                        notify(`Predator target set to $${predatorTarget}`);
+                      } catch { notify("Failed to set target", "error"); }
+                    }}>Set Target</VuiButton>
+                  </Grid>
+                </Grid>
+              </VuiBox>
+            </Grid>
+          </Grid>
+        )}
+
+        {/* ═══════════════════════════
+           TAB 5 — ADVANCED
+           ═══════════════════════════ */}
+        {tab === 5 && (
+          <Grid container spacing={3}>
+            {/* Stealth / Ghost Protocol */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(PURPLE)}><IoEye size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Stealth Protocol</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Hide trading activity from exchange detection</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+
+                {[
+                  { key: "enabled", label: "Enable Stealth Mode", desc: "Add random delays & disguise orders", color: PURPLE },
+                  { key: "fracture_orders", label: "Fracture Orders (Iceberg)", desc: "Split large orders into smaller pieces", color: TEAL },
+                  { key: "use_fake_comments", label: "Fake Order Comments", desc: "Disguise bot orders as manual trades", color: ORANGE },
+                ].map((s) => (
+                  <VuiBox key={s.key} sx={{ ...accentCard(s.color), mb: 1.5 }}>
+                    <VuiBox display="flex" justifyContent="space-between" alignItems="center">
+                      <VuiBox>
+                        <VuiTypography variant="button" color="white" fontWeight="bold">{s.label}</VuiTypography>
+                        <VuiTypography variant="caption" sx={{ color: "#a0aec0", display: "block" }}>{s.desc}</VuiTypography>
+                      </VuiBox>
+                      <Switch checked={!!config.stealth?.[s.key]} onChange={(e) => upd("stealth", s.key, null, e.target.checked)} />
+                    </VuiBox>
+                  </VuiBox>
+                ))}
+
+                <Grid container spacing={2} mt={0.5}>
+                  <Grid item xs={6}>
+                    <VuiBox sx={accentCard(CYAN)}>
+                      <VuiTypography variant="caption" color="white" fontWeight="bold" display="block" mb={0.5}>Max Delay (ms)</VuiTypography>
+                      <VuiInput type="number" value={config.stealth?.max_delay_ms ?? 2500}
+                        onChange={(e) => upd("stealth", "max_delay_ms", null, clamp(parseInt(e.target.value) || 0, 0, 30000))}
+                        inputProps={{ step: 100, min: 0, max: 30000 }} />
+                    </VuiBox>
+                  </Grid>
+                  <Grid item xs={6}>
+                    <VuiBox sx={accentCard(GOLD)}>
+                      <VuiTypography variant="caption" color="white" fontWeight="bold" display="block" mb={0.5}>Min Fracture Size ($)</VuiTypography>
+                      <VuiInput type="number" value={config.stealth?.min_fracture_size ?? 1000}
+                        onChange={(e) => upd("stealth", "min_fracture_size", null, clamp(parseInt(e.target.value) || 100, 100, 100000))}
+                        inputProps={{ step: 100, min: 100, max: 100000 }} />
+                    </VuiBox>
+                  </Grid>
+                </Grid>
+              </VuiBox>
+            </Grid>
+
+            {/* Confluence Engine Weights */}
+            <Grid item xs={12} md={6}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(TEAL)}><IoSpeedometer size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Confluence Engine</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>How signals are weighted together (should sum to ~1.0)</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+
+                {[
+                  { key: "min_confidence_to_trade", label: "Min Confidence to Trade", min: 0.1, max: 1.0, step: 0.05, color: GOLD, tip: "Minimum confluence score (0-1) to open a trade" },
+                  { key: "technical_weight", label: "Technical Analysis Weight", min: 0, max: 1, step: 0.05, color: CYAN, tip: "Weight for technical indicators" },
+                  { key: "sentiment_weight", label: "Sentiment Weight", min: 0, max: 1, step: 0.05, color: PINK, tip: "Weight for news/social sentiment" },
+                  { key: "fundamental_weight", label: "Fundamental Weight", min: 0, max: 1, step: 0.05, color: GREEN, tip: "Weight for fundamental data" },
+                ].map((f) => (
+                  <VuiBox key={f.key} sx={{ ...accentCard(f.color), mb: 1.5 }}>
+                    <VuiBox display="flex" alignItems="center" gap={0.5} mb={0.5}>
+                      <VuiTypography variant="caption" color="white" fontWeight="bold">{f.label}</VuiTypography>
+                      <Tooltip title={f.tip} arrow><IoHelpCircle size={12} color="#a0aec0" /></Tooltip>
+                    </VuiBox>
+                    <VuiBox display="flex" alignItems="center" gap={2}>
+                      <Slider value={config.confluence?.[f.key] ?? 0.5}
+                        onChange={(_, v) => upd("confluence", f.key, null, v)}
+                        min={f.min} max={f.max} step={f.step}
+                        sx={{ color: f.color, flex: 1 }} />
+                      <VuiTypography variant="button" sx={{ color: f.color, fontWeight: 800, minWidth: 40, textAlign: "right" }}>
+                        {(config.confluence?.[f.key] ?? 0.5).toFixed(2)}
+                      </VuiTypography>
+                    </VuiBox>
+                  </VuiBox>
+                ))}
+
+                {/* Weight Sum Indicator */}
+                {(() => {
+                  const sum = (config.confluence?.technical_weight || 0) + (config.confluence?.sentiment_weight || 0) + (config.confluence?.fundamental_weight || 0);
+                  const sumOk = Math.abs(sum - 1.0) < 0.05;
+                  return (
+                    <VuiBox display="flex" alignItems="center" gap={1} mt={1} sx={{ bgcolor: sumOk ? `${GREEN}15` : `${ORANGE}15`, borderRadius: "10px", p: 1.2 }}>
+                      {sumOk ? <IoCheckmarkCircle color={GREEN} size={16} /> : <IoWarning color={ORANGE} size={16} />}
+                      <VuiTypography variant="caption" sx={{ color: sumOk ? GREEN : ORANGE }}>
+                        Weight sum: {sum.toFixed(2)} {sumOk ? "(good)" : "— should be close to 1.0"}
+                      </VuiTypography>
+                    </VuiBox>
+                  );
+                })()}
+              </VuiBox>
+            </Grid>
+
+            {/* Notifications */}
+            <Grid item xs={12}>
+              <VuiBox sx={glassCard}>
+                <VuiBox display="flex" alignItems="center" gap={1.5} mb={2}>
+                  <VuiBox sx={iconBox(CYAN)}><IoNotifications size={18} /></VuiBox>
+                  <VuiBox>
+                    <VuiTypography variant="h5" color="white" fontWeight="bold">Notification Channels</VuiTypography>
+                    <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>Get alerts on trades, signals & system events</VuiTypography>
+                  </VuiBox>
+                </VuiBox>
+
+                <Grid container spacing={3}>
+                  <Grid item xs={12} md={4}>
+                    <VuiBox sx={accentCard(CYAN)}>
+                      <VuiBox display="flex" justifyContent="space-between" alignItems="center" mb={1.5}>
+                        <VuiTypography variant="button" color="white" fontWeight="bold">Telegram Bot</VuiTypography>
+                        <Switch checked={!!config.notifications?.telegram_enabled}
+                          onChange={(e) => upd("notifications", "telegram_enabled", null, e.target.checked)} />
+                      </VuiBox>
+                      <VuiInput placeholder="Bot Token" value={config.notifications?.telegram_token || ""}
+                        onChange={(e) => upd("notifications", "telegram_token", null, e.target.value)}
+                        type="password" sx={{ mb: 1.5 }} />
+                      <VuiInput placeholder="Chat ID" value={config.notifications?.telegram_chat_id || ""}
+                        onChange={(e) => upd("notifications", "telegram_chat_id", null, e.target.value)} />
+                    </VuiBox>
+                  </Grid>
+                  <Grid item xs={12} md={8}>
+                    <VuiBox sx={{ ...accentCard(TEAL), height: "100%", display: "flex", alignItems: "center" }}>
+                      <VuiBox>
+                        <VuiTypography variant="button" color="white" fontWeight="bold" mb={0.5} display="block">How to set up Telegram notifications</VuiTypography>
+                        <VuiTypography variant="caption" sx={{ color: "#a0aec0" }}>
+                          1. Message @BotFather on Telegram and create a new bot<br />
+                          2. Copy the Bot Token and paste it above<br />
+                          3. Start a chat with your bot, then visit api.telegram.org/bot&lt;TOKEN&gt;/getUpdates<br />
+                          4. Find your Chat ID in the response and paste it above<br />
+                          5. Enable the toggle and save — you'll receive trade alerts!
+                        </VuiTypography>
+                      </VuiBox>
+                    </VuiBox>
+                  </Grid>
+                </Grid>
+              </VuiBox>
+            </Grid>
+          </Grid>
+        )}
+
+      </VuiBox>
+
+      {/* ─── CONFIRMATION DIALOG ─── */}
+      <Dialog open={confirmDialog.open} onClose={() => setConfirmDialog((p) => ({ ...p, open: false }))} maxWidth="xs" fullWidth
+        PaperProps={{ sx: { bgcolor: "#0f1535", border: `1px solid ${confirmDialog.color}40`, borderRadius: "16px" } }}>
+        <DialogTitle sx={{ color: confirmDialog.color, fontWeight: 700 }}>{confirmDialog.title}</DialogTitle>
+        <DialogContent>
+          <VuiTypography variant="body2" sx={{ color: "#a0aec0" }}>{confirmDialog.body}</VuiTypography>
+        </DialogContent>
+        <DialogActions sx={{ p: 2, gap: 1 }}>
+          <VuiButton variant="outlined" color="white" onClick={() => setConfirmDialog((p) => ({ ...p, open: false }))}>Cancel</VuiButton>
+          <VuiButton variant="contained" sx={{ bgcolor: confirmDialog.color, "&:hover": { bgcolor: confirmDialog.color } }}
+            onClick={() => { setConfirmDialog((p) => ({ ...p, open: false })); confirmDialog.onConfirm?.(); }}>
+            Confirm
+          </VuiButton>
+        </DialogActions>
+      </Dialog>
+
+      {/* ─── SNACKBAR ─── */}
+      <Snackbar open={toast.open} autoHideDuration={4000} onClose={() => setToast((p) => ({ ...p, open: false }))}
+        anchorOrigin={{ vertical: "bottom", horizontal: "right" }}>
+        <Alert onClose={() => setToast((p) => ({ ...p, open: false }))} severity={toast.sev} sx={{ width: "100%" }}>
+          {toast.msg}
+        </Alert>
+      </Snackbar>
+    </DashboardLayout>
+  );
+}
+
+export default Configuration;

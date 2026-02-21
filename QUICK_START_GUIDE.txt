@@ -1,0 +1,102 @@
+# 🚀 WISE PROFIT ULTIMATE - QUICK START GUIDE
+
+## For Non-Technical Users
+
+---
+
+## ▶️ TO START THE SYSTEM
+
+**Double-click:** `START_TRADING_SYSTEM.bat`
+
+That's it! The system will:
+1. ✅ Check everything is installed
+2. ✅ Install any missing components (first time only)
+3. ✅ Start the backend server
+4. ✅ Start the frontend dashboard
+5. ✅ Open your browser automatically
+
+---
+
+## ⏹️ TO STOP THE SYSTEM
+
+**Double-click:** `STOP_ALL.bat`
+
+Or simply close the two terminal windows (Blue and Yellow).
+
+---
+
+## 🌐 ACCESS THE DASHBOARD
+
+Once started, open your browser to:
+
+**Dashboard:** http://localhost:3000
+
+**API Documentation:** http://localhost:8000/docs
+
+---
+
+## ⚠️ FIRST TIME SETUP
+
+The first launch takes longer (5-10 minutes) because it:
+- Creates a Python environment
+- Downloads backend libraries
+- Downloads frontend libraries
+
+**Subsequent launches are much faster (~30 seconds).**
+
+---
+
+## 🔧 REQUIREMENTS
+
+Before first use, ensure you have installed:
+
+1. **Python 3.9+** - Download from https://www.python.org/downloads/
+   - ⚠️ CHECK "Add Python to PATH" during installation!
+
+2. **Node.js 18+** - Download from https://nodejs.org/
+   - Choose the LTS (Long Term Support) version
+
+---
+
+## 🆘 TROUBLESHOOTING
+
+### "Python is not recognized"
+→ Reinstall Python and CHECK "Add Python to PATH"
+
+### "npm is not recognized"  
+→ Reinstall Node.js and restart your computer
+
+### Backend won't start
+→ Run STOP_ALL.bat first, then try START_TRADING_SYSTEM.bat again
+
+### Frontend shows blank page
+→ Wait 30 seconds - it's still compiling. Refresh the page.
+
+### Port already in use
+→ Run STOP_ALL.bat to kill existing processes
+
+---
+
+## 📁 FILE OVERVIEW
+
+```
+Wise Profit Ultimate bot/
+├── START_TRADING_SYSTEM.bat  ← 🟢 CLICK THIS TO START
+├── STOP_ALL.bat              ← 🔴 CLICK THIS TO STOP
+├── backend/                  ← Server code (don't modify)
+├── frontend/                 ← Dashboard code (don't modify)
+└── QUICK_START.md           ← This file
+```
+
+---
+
+## 💡 TIPS
+
+- **Paper Trading Mode** is enabled by default - no real money at risk
+- Keep both terminal windows open while using the system
+- The dashboard auto-refreshes data every few seconds
+- Check the "System Health" page to verify all connections
+
+---
+
+**Need help?** Check the full README.md for detailed documentation.
